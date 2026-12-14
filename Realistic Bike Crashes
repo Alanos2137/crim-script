@@ -1,0 +1,1058 @@
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
+local CoreGui = game:GetService("CoreGui")
+
+local LocalPlayer = Players.LocalPlayer
+local Assets = ReplicatedStorage:FindFirstChild("Assets")
+local BikePaintFolder = Assets and Assets:FindFirstChild("BikePaint")
+local BikesAssetsFolder = Assets and Assets:FindFirstChild("Bikes")
+local WorkspaceBikes = workspace:FindFirstChild("Bikes")
+
+for _, guiName in ipairs({"MotoMenuGUI", "MotoExhaustSettingsGUI"}) do
+	local existing = CoreGui:FindFirstChild(guiName)
+	if existing then
+		pcall(function() existing:Destroy() end)
+	end
+end
+
+local SAVE_FILE_NAME = "MotoMenuGUI_Settings.json"
+local EXHAUST_SOUND_IDS = {
+	138248086045050,
+	105062905833870,
+	109706206774285,
+}
+
+local DEFAULT_SETTINGS = {
+	Language = "PL",
+	SelectedPaintName = nil,
+	SpeedBoostEnabled = false,
+	BoostPower = 10,
+	HighSpeedControlEnabled = true,
+	ExhaustPopEnabled = false,
+	ExhaustDelay = 1.5,
+	MinSpeedToTrigger = 45,
+	StopSpeedThreshold = 28,
+	PopInterval = 0.35,
+}
+
+local function CloneDefaults()
+	local copy = {}
+	for k, v in pairs(DEFAULT_SETTINGS) do
+		copy[k] = v
+	end
+	return copy
+end
+
+local function LoadSavedSettings()
+	local loaded = CloneDefaults()
+
+	if typeof(getgenv) == "function" then
+		local g = getgenv()
+		if type(g._MotoMenuSavedSettings) == "table" then
+			for k, v in pairs(g._MotoMenuSavedSettings) do
+				if loaded[k] ~= nil or k == "SelectedPaintName" then
+					loaded[k] = v
+				end
+			end
+		end
+	end
+
+	if typeof(isfile) == "function" and typeof(readfile) == "function" then
+		local okExists, exists = pcall(isfile, SAVE_FILE_NAME)
+		if okExists and exists then
+			local okRead, content = pcall(readfile, SAVE_FILE_NAME)
+			if okRead and type(content) == "string" and #content > 0 then
+				local okDecode, decoded = pcall(function()
+					return HttpService:JSONDecode(content)
+				end)
+				if okDecode and type(decoded) == "table" then
+					for k, v in pairs(decoded) do
+						if loaded[k] ~= nil or k == "SelectedPaintName" then
+							loaded[k] = v
+						end
+					end
+				end
+			end
+		end
+	end
+
+	loaded.Language = (loaded.Language == "EN") and "EN" or "PL"
+	loaded.BoostPower = math.clamp(tonumber(loaded.BoostPower) or 10, 0, 500)
+	loaded.ExhaustDelay = math.clamp(tonumber(loaded.ExhaustDelay) or 1.5, 0.1, 10)
+	loaded.MinSpeedToTrigger = math.clamp(tonumber(loaded.MinSpeedToTrigger) or 45, 5, 300)
+	loaded.StopSpeedThreshold = math.clamp(tonumber(loaded.StopSpeedThreshold) or 28, 0, 250)
+	loaded.PopInterval = math.clamp(tonumber(loaded.PopInterval) or 0.35, 0.05, 5)
+	return loaded
+end
+
+local Settings = LoadSavedSettings()
+
+local function SaveSettings()
+	if typeof(getgenv) == "function" then
+		local g = getgenv()
+		local snapshot = {}
+		for k, v in pairs(Settings) do
+			snapshot[k] = v
+		end
+		g._MotoMenuSavedSettings = snapshot
+	end
+
+	if typeof(writefile) == "function" then
+		pcall(function()
+			writefile(SAVE_FILE_NAME, HttpService:JSONEncode(Settings))
+		end)
+	end
+end
+
+local LOCALE = {
+	PL = {
+		title = "🏍️ MOTO TUNING & SKINS",
+		exit = "EXIT",
+		langBtn = "🌐 PL",
+		searchingBike = "Aktualny bike: Szukam...",
+		noBike = "Aktualny bike: Brak (wsiądź na moto)",
+		currentBike = "Aktualny bike: ",
+		speedOff = "⚡ Speed Boost: WYŁĄCZONY",
+		speedOn = "⚡ Speed Boost: WŁĄCZONY (Trzymaj W)",
+		powerLabel = "Moc Speeda (wpisz liczbę):",
+		ctrlOn = "🎯 Kontrola przy dużym speedzie: WŁĄCZONA",
+		ctrlOff = "🎯 Kontrola przy dużym speedzie: WYŁĄCZONA",
+		exhaustOff = "💥 Strzały z tłumika: WYŁĄCZONE",
+		exhaustOn = "💥 Strzały z tłumika: WŁĄCZONE",
+		selectSkin = "▼ Wybierz skin (BikePaint)...",
+		selectedSkin = "▼ Wybrano: ",
+		applySkin = "✔ APPLY SKIN",
+		initialStatus = "Wybierz skin z listy i kliknij APPLY. Ustawienia zapisują się automatycznie.",
+		pickSkinFirst = "⚠️ Najpierw wybierz skin z listy!",
+		noMyBike = "Nie znaleziono Twojego motocykla!",
+		noPaintSet = "Nie znaleziono zestawu: ",
+		appliedSkin = "Nałożono '%s' (%d tekstur)",
+		electricOnly = "ℹ️ Strzały z tłumika działają tylko na crossach / silnikach spalinowych.",
+		noSilencer = "❌ Nie znaleziono Silencer na tym motocyklu!",
+		belowStop = "🔇 Speed < %d — wbij %d+ i puść W.",
+		holdRelease = "🔥 Trzymasz W (speed %d) — puść W, żeby strzelał po %.1fs.",
+		reachMin = "⚡ Wbij min. %d speeda (teraz: %d).",
+		popping = "💥 Strzela z Silencer do tyłu! (speed: %d | co %.2fs)",
+		waitingPop = "⏳ Strzały za %.1fs...",
+		needMinHint = "ℹ️ Wbij min. %d speeda i puść W.",
+		gearTitle = "⚙️ USTAWIENIA WYDECHU",
+		intervalLabel = "Co ile strzela (sek.):",
+		delayLabel = "Opóźnienie po puszczeniu W (s):",
+		minSpeedLabel = "Min. speed startu:",
+		stopSpeedLabel = "Speed stopu strzałów:",
+		savedNote = "Zapisano ustawienia.",
+	},
+	EN = {
+		title = "🏍️ MOTO TUNING & SKINS",
+		exit = "EXIT",
+		langBtn = "🌐 EN",
+		searchingBike = "Current bike: Searching...",
+		noBike = "Current bike: None (sit on a bike)",
+		currentBike = "Current bike: ",
+		speedOff = "⚡ Speed Boost: OFF",
+		speedOn = "⚡ Speed Boost: ON (Hold W)",
+		powerLabel = "Boost Power (enter number):",
+		ctrlOn = "🎯 High Speed Control: ON",
+		ctrlOff = "🎯 High Speed Control: OFF",
+		exhaustOff = "💥 Exhaust Pops: OFF",
+		exhaustOn = "💥 Exhaust Pops: ON",
+		selectSkin = "▼ Select skin (BikePaint)...",
+		selectedSkin = "▼ Selected: ",
+		applySkin = "✔ APPLY SKIN",
+		initialStatus = "Pick a skin from the list and click APPLY. Settings save automatically.",
+		pickSkinFirst = "⚠️ Select a skin from the list first!",
+		noMyBike = "Could not find your bike!",
+		noPaintSet = "Paint set not found: ",
+		appliedSkin = "Applied '%s' (%d textures)",
+		electricOnly = "ℹ️ Exhaust pops only work on gas / dirt bikes.",
+		noSilencer = "❌ Silencer part not found on this bike!",
+		belowStop = "🔇 Speed < %d — reach %d+ and release W.",
+		holdRelease = "🔥 Holding W (speed %d) — release W to pop after %.1fs.",
+		reachMin = "⚡ Reach min. %d speed (now: %d).",
+		popping = "💥 Popping from Silencer rear! (speed: %d | every %.2fs)",
+		waitingPop = "⏳ Pops in %.1fs...",
+		needMinHint = "ℹ️ Reach min. %d speed and release W.",
+		gearTitle = "⚙️ EXHAUST SETTINGS",
+		intervalLabel = "Pop interval (sec.):",
+		delayLabel = "Delay after releasing W (s):",
+		minSpeedLabel = "Min. trigger speed:",
+		stopSpeedLabel = "Stop speed threshold:",
+		savedNote = "Settings saved.",
+	},
+}
+
+local function T(key)
+	local pack = LOCALE[Settings.Language] or LOCALE.PL
+	return pack[key] or LOCALE.PL[key] or key
+end
+
+local releaseTimer = 0
+local nextPopCooldown = 0
+local reachedTriggerSpeed = false
+local lastStatusText = ""
+local exhaustRig = {}
+
+local function SafeGetHudSpeed()
+	local ok, val = pcall(function()
+		local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
+		local bikeHud = playerGui and playerGui:FindFirstChild("BikeHud")
+		local speedo = bikeHud and bikeHud:FindFirstChild("Speedo")
+		local speedLabel = speedo and speedo:FindFirstChild("Speed")
+		if speedLabel and (speedLabel:IsA("TextLabel") or speedLabel:IsA("TextBox")) then
+			local stripped = string.gsub(tostring(speedLabel.Text), "<[^>]->", "")
+			local numStr = string.match(stripped, "%d+%.?%d*")
+			return tonumber(numStr)
+		end
+		return nil
+	end)
+	if ok and val then
+		return val
+	end
+	return nil
+end
+
+local function GetCurrentSpeed(root)
+	local hudSpeed = SafeGetHudSpeed()
+	if hudSpeed then
+		return hudSpeed
+	end
+	if root and root:IsA("BasePart") then
+		local v = root.AssemblyLinearVelocity
+		return math.floor(Vector3.new(v.X, 0, v.Z).Magnitude)
+	end
+	return 0
+end
+
+local function GetMyBike()
+	if not WorkspaceBikes then
+		WorkspaceBikes = workspace:FindFirstChild("Bikes")
+		if not WorkspaceBikes then return nil end
+	end
+
+	local char = LocalPlayer.Character
+	if char then
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if hum and hum.SeatPart then
+			local model = hum.SeatPart:FindFirstAncestorOfClass("Model")
+			if model and model.Parent == WorkspaceBikes then
+				return model
+			end
+		end
+	end
+	return WorkspaceBikes:FindFirstChild("Bike_" .. LocalPlayer.Name)
+end
+
+local function DetectBikeType(bikeModel)
+	if not bikeModel then return "None" end
+
+	for _, attrName in ipairs({"BikeName", "ModelName", "Id", "Type"}) do
+		local attr = bikeModel:GetAttribute(attrName)
+		if attr then return tostring(attr) end
+	end
+
+	if not BikesAssetsFolder then
+		return bikeModel.Name
+	end
+
+	local visualFolder = bikeModel:FindFirstChild("Visual") or bikeModel
+	local currentParts = {}
+	for _, obj in ipairs(visualFolder:GetDescendants()) do
+		if obj:IsA("BasePart") then
+			currentParts[obj.Name] = true
+		end
+	end
+
+	local bestMatch = bikeModel.Name
+	local bestScore = 0
+
+	for _, template in ipairs(BikesAssetsFolder:GetChildren()) do
+		local score = 0
+		local total = 0
+		for _, part in ipairs(template:GetChildren()) do
+			if part:IsA("BasePart") then
+				total = total + 1
+				if currentParts[part.Name] then
+					score = score + 1
+				end
+			end
+		end
+		if total > 0 and score > bestScore then
+			bestScore = score
+			bestMatch = template.Name
+		end
+	end
+
+	return bestMatch
+end
+
+local function IsElectricBike(bikeModel, detectedType)
+	local combined = string.lower(tostring(bikeModel and bikeModel.Name or "") .. " " .. tostring(detectedType or ""))
+	return string.find(combined, "electric", 1, true) ~= nil
+end
+
+local function FindSilencerPart(bikeModel)
+	if not bikeModel then return nil end
+	local visual = bikeModel:FindFirstChild("Visual")
+	if visual then
+		local s = visual:FindFirstChild("Silencer", true)
+		if s and s:IsA("BasePart") then
+			return s
+		end
+	end
+	local anySilencer = bikeModel:FindFirstChild("Silencer", true)
+	if anySilencer and anySilencer:IsA("BasePart") then
+		return anySilencer
+	end
+	return nil
+end
+
+local function EnsureExhaustRig(silencer)
+	local cached = exhaustRig[silencer]
+	if cached and cached.att and cached.att.Parent == silencer and cached.sound and cached.sound.Parent == silencer then
+		return cached
+	end
+
+	local att = Instance.new("Attachment")
+	att.Name = "ExhaustRearAtt"
+	att.Parent = silencer
+
+	local spot = Instance.new("SpotLight")
+	spot.Name = "ExhaustRearSpot"
+	spot.Color = Color3.fromRGB(255, 140, 45)
+	spot.Brightness = 0
+	spot.Enabled = false
+	spot.Range = 9
+	spot.Angle = 55
+	spot.Face = Enum.NormalId.Front
+	spot.Parent = att
+
+	local sparks = Instance.new("ParticleEmitter")
+	sparks.Name = "ExhaustRearSparks"
+	sparks.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 210, 110)),
+		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 110, 25)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(120, 40, 10)),
+	})
+	sparks.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.14),
+		NumberSequenceKeypoint.new(1, 0),
+	})
+	sparks.Lifetime = NumberRange.new(0.08, 0.16)
+	sparks.Enabled = false
+	sparks.Speed = NumberRange.new(10, 17)
+	sparks.SpreadAngle = Vector2.new(16, 16)
+	sparks.Drag = 6
+	sparks.LightEmission = 0.85
+	sparks.Parent = att
+
+	local smoke = Instance.new("ParticleEmitter")
+	smoke.Name = "ExhaustRearSmoke"
+	smoke.Color = ColorSequence.new(Color3.fromRGB(165, 165, 170))
+	smoke.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.25),
+		NumberSequenceKeypoint.new(1, 0.85),
+	})
+	smoke.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.45),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	smoke.Lifetime = NumberRange.new(0.16, 0.28)
+	smoke.Enabled = false
+	smoke.Speed = NumberRange.new(5, 9)
+	smoke.SpreadAngle = Vector2.new(18, 18)
+	smoke.Drag = 4
+	smoke.Parent = att
+
+	local sound = Instance.new("Sound")
+	sound.Name = "ExhaustPopSound"
+	sound.Volume = 1.4
+	sound.RollOffMaxDistance = 120
+	sound.Parent = silencer
+
+	local rig = {
+		att = att,
+		spot = spot,
+		sparks = sparks,
+		smoke = smoke,
+		sound = sound,
+	}
+	exhaustRig[silencer] = rig
+	return rig
+end
+
+local function TriggerExhaustPop(silencer, root)
+	local ok = pcall(function()
+		local rig = EnsureExhaustRig(silencer)
+		local refPart = root or silencer
+		local rearWorldDir = (-refPart.CFrame.LookVector).Unit
+		local upWorldDir = refPart.CFrame.UpVector.Unit
+		rig.att.WorldCFrame = CFrame.lookAt(silencer.Position, silencer.Position + rearWorldDir, upWorldDir)
+
+		local soundId = EXHAUST_SOUND_IDS[math.random(1, #EXHAUST_SOUND_IDS)]
+		rig.sound.SoundId = "rbxassetid://" .. tostring(soundId)
+		rig.sound.PlaybackSpeed = 0.95 + (math.random() * 0.12)
+		rig.sound:Play()
+
+		rig.spot.Brightness = 4.5
+		rig.spot.Enabled = true
+		rig.sparks:Emit(5)
+		rig.smoke:Emit(2)
+
+		task.delay(0.06, function()
+			if rig and rig.spot and rig.spot.Parent then
+				rig.spot.Enabled = false
+				rig.spot.Brightness = 0
+			end
+		end)
+	end)
+	return ok
+end
+
+local function ApplySkinToBike(paintFolderName)
+	local myBike = GetMyBike()
+	if not myBike then
+		return false, T("noMyBike")
+	end
+
+	if not BikePaintFolder then
+		BikePaintFolder = Assets and Assets:FindFirstChild("BikePaint")
+	end
+	local paintFolder = BikePaintFolder and BikePaintFolder:FindFirstChild(paintFolderName)
+	if not paintFolder then
+		return false, T("noPaintSet") .. tostring(paintFolderName)
+	end
+
+	local appliedCount = 0
+
+	for _, part in ipairs(myBike:GetDescendants()) do
+		if part:IsA("BasePart") then
+			local targetAppearance = paintFolder:FindFirstChild(part.Name)
+			if targetAppearance and targetAppearance:IsA("SurfaceAppearance") then
+				for _, child in ipairs(part:GetChildren()) do
+					if child:IsA("SurfaceAppearance") then
+						pcall(function() child:Destroy() end)
+					end
+				end
+				if part:IsA("MeshPart") then
+					local ok = pcall(function()
+						local newApp = targetAppearance:Clone()
+						newApp.Parent = part
+					end)
+					if ok then
+						appliedCount = appliedCount + 1
+					end
+				end
+			end
+		end
+	end
+
+	local templateBike = BikesAssetsFolder and BikesAssetsFolder:FindFirstChild(paintFolderName)
+	if templateBike then
+		for _, part in ipairs(myBike:GetDescendants()) do
+			if part:IsA("BasePart") then
+				local refPart = templateBike:FindFirstChild(part.Name)
+				if refPart and refPart:IsA("BasePart") then
+					pcall(function()
+						part.Color = refPart.Color
+						part.Material = refPart.Material
+					end)
+				end
+			end
+		end
+	end
+
+	return true, string.format(T("appliedSkin"), paintFolderName, appliedCount)
+end
+
+-- ==========================================
+-- TWORZENIE GUI
+-- ==========================================
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "MotoMenuGUI"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = CoreGui
+
+local SettingsGui = Instance.new("ScreenGui")
+SettingsGui.Name = "MotoExhaustSettingsGUI"
+SettingsGui.ResetOnSpawn = false
+SettingsGui.Parent = CoreGui
+
+local function CloseAllGuis()
+	pcall(function() ScreenGui:Destroy() end)
+	pcall(function() SettingsGui:Destroy() end)
+end
+
+local MainFrame = Instance.new("Frame")
+MainFrame.Name = "MainFrame"
+MainFrame.Size = UDim2.new(0, 340, 0, 482)
+MainFrame.Position = UDim2.new(0.5, -170, 0.5, -241)
+MainFrame.BackgroundColor3 = Color3.fromRGB(24, 26, 32)
+MainFrame.BorderSizePixel = 0
+MainFrame.Active = true
+MainFrame.Draggable = true
+MainFrame.Parent = ScreenGui
+Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 10)
+
+local TitleBar = Instance.new("Frame")
+TitleBar.Size = UDim2.new(1, 0, 0, 36)
+TitleBar.BackgroundColor3 = Color3.fromRGB(34, 38, 48)
+TitleBar.BorderSizePixel = 0
+TitleBar.Parent = MainFrame
+Instance.new("UICorner", TitleBar).CornerRadius = UDim.new(0, 10)
+
+local TitleLabel = Instance.new("TextLabel")
+TitleLabel.Size = UDim2.new(1, -118, 1, 0)
+TitleLabel.Position = UDim2.new(0, 12, 0, 0)
+TitleLabel.BackgroundTransparency = 1
+TitleLabel.Text = T("title")
+TitleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+TitleLabel.Font = Enum.Font.GothamBold
+TitleLabel.TextSize = 13
+TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
+TitleLabel.Parent = TitleBar
+
+local LangBtn = Instance.new("TextButton")
+LangBtn.Size = UDim2.new(0, 46, 0, 28)
+LangBtn.Position = UDim2.new(1, -104, 0, 4)
+LangBtn.BackgroundColor3 = Color3.fromRGB(52, 74, 118)
+LangBtn.Text = T("langBtn")
+LangBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+LangBtn.Font = Enum.Font.GothamBold
+LangBtn.TextSize = 11
+LangBtn.Parent = TitleBar
+Instance.new("UICorner", LangBtn).CornerRadius = UDim.new(0, 6)
+
+local ExitBtn = Instance.new("TextButton")
+ExitBtn.Size = UDim2.new(0, 50, 0, 28)
+ExitBtn.Position = UDim2.new(1, -54, 0, 4)
+ExitBtn.BackgroundColor3 = Color3.fromRGB(200, 60, 60)
+ExitBtn.Text = T("exit")
+ExitBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+ExitBtn.Font = Enum.Font.GothamBold
+ExitBtn.TextSize = 12
+ExitBtn.Parent = TitleBar
+Instance.new("UICorner", ExitBtn).CornerRadius = UDim.new(0, 6)
+
+ExitBtn.MouseButton1Click:Connect(CloseAllGuis)
+
+local CurrentBikeLabel = Instance.new("TextLabel")
+CurrentBikeLabel.Size = UDim2.new(1, -24, 0, 30)
+CurrentBikeLabel.Position = UDim2.new(0, 12, 0, 42)
+CurrentBikeLabel.BackgroundColor3 = Color3.fromRGB(32, 35, 44)
+CurrentBikeLabel.Text = T("searchingBike")
+CurrentBikeLabel.TextColor3 = Color3.fromRGB(100, 220, 255)
+CurrentBikeLabel.Font = Enum.Font.GothamSemibold
+CurrentBikeLabel.TextSize = 12
+CurrentBikeLabel.Parent = MainFrame
+Instance.new("UICorner", CurrentBikeLabel).CornerRadius = UDim.new(0, 6)
+
+-- Speed Boost
+local SpeedToggleBtn = Instance.new("TextButton")
+SpeedToggleBtn.Size = UDim2.new(1, -24, 0, 34)
+SpeedToggleBtn.Position = UDim2.new(0, 12, 0, 78)
+SpeedToggleBtn.BackgroundColor3 = Color3.fromRGB(45, 50, 62)
+SpeedToggleBtn.Text = Settings.SpeedBoostEnabled and T("speedOn") or T("speedOff")
+SpeedToggleBtn.TextColor3 = Settings.SpeedBoostEnabled and Color3.fromRGB(100, 255, 130) or Color3.fromRGB(255, 100, 100)
+SpeedToggleBtn.Font = Enum.Font.GothamBold
+SpeedToggleBtn.TextSize = 12
+SpeedToggleBtn.Parent = MainFrame
+Instance.new("UICorner", SpeedToggleBtn).CornerRadius = UDim.new(0, 6)
+
+local PowerFrame = Instance.new("Frame")
+PowerFrame.Size = UDim2.new(1, -24, 0, 32)
+PowerFrame.Position = UDim2.new(0, 12, 0, 118)
+PowerFrame.BackgroundColor3 = Color3.fromRGB(32, 35, 44)
+PowerFrame.Parent = MainFrame
+Instance.new("UICorner", PowerFrame).CornerRadius = UDim.new(0, 6)
+
+local PowerLabel = Instance.new("TextLabel")
+PowerLabel.Size = UDim2.new(0.62, 0, 1, 0)
+PowerLabel.Position = UDim2.new(0, 10, 0, 0)
+PowerLabel.BackgroundTransparency = 1
+PowerLabel.Text = T("powerLabel")
+PowerLabel.TextColor3 = Color3.fromRGB(220, 220, 220)
+PowerLabel.Font = Enum.Font.Gotham
+PowerLabel.TextSize = 12
+PowerLabel.TextXAlignment = Enum.TextXAlignment.Left
+PowerLabel.Parent = PowerFrame
+
+local PowerInput = Instance.new("TextBox")
+PowerInput.Size = UDim2.new(0, 90, 0, 24)
+PowerInput.Position = UDim2.new(1, -96, 0, 4)
+PowerInput.BackgroundColor3 = Color3.fromRGB(45, 50, 62)
+PowerInput.Text = tostring(Settings.BoostPower)
+PowerInput.PlaceholderText = "10"
+PowerInput.TextColor3 = Color3.fromRGB(100, 255, 140)
+PowerInput.Font = Enum.Font.GothamBold
+PowerInput.TextSize = 12
+PowerInput.ClearTextOnFocus = false
+PowerInput.Parent = PowerFrame
+Instance.new("UICorner", PowerInput).CornerRadius = UDim.new(0, 4)
+
+PowerInput.FocusLost:Connect(function()
+	local val = tonumber(PowerInput.Text)
+	if val and val >= 0 then
+		Settings.BoostPower = math.clamp(val, 0, 500)
+	end
+	PowerInput.Text = tostring(Settings.BoostPower)
+	SaveSettings()
+end)
+
+SpeedToggleBtn.MouseButton1Click:Connect(function()
+	Settings.SpeedBoostEnabled = not Settings.SpeedBoostEnabled
+	if Settings.SpeedBoostEnabled then
+		SpeedToggleBtn.Text = T("speedOn")
+		SpeedToggleBtn.TextColor3 = Color3.fromRGB(100, 255, 130)
+	else
+		SpeedToggleBtn.Text = T("speedOff")
+		SpeedToggleBtn.TextColor3 = Color3.fromRGB(255, 100, 100)
+	end
+	SaveSettings()
+end)
+
+-- Kontrola przy dużych prędkościach
+local ControlToggleBtn = Instance.new("TextButton")
+ControlToggleBtn.Size = UDim2.new(1, -24, 0, 32)
+ControlToggleBtn.Position = UDim2.new(0, 12, 0, 156)
+ControlToggleBtn.BackgroundColor3 = Settings.HighSpeedControlEnabled and Color3.fromRGB(40, 58, 50) or Color3.fromRGB(45, 50, 62)
+ControlToggleBtn.Text = Settings.HighSpeedControlEnabled and T("ctrlOn") or T("ctrlOff")
+ControlToggleBtn.TextColor3 = Settings.HighSpeedControlEnabled and Color3.fromRGB(100, 255, 140) or Color3.fromRGB(255, 110, 110)
+ControlToggleBtn.Font = Enum.Font.GothamBold
+ControlToggleBtn.TextSize = 12
+ControlToggleBtn.Parent = MainFrame
+Instance.new("UICorner", ControlToggleBtn).CornerRadius = UDim.new(0, 6)
+
+ControlToggleBtn.MouseButton1Click:Connect(function()
+	Settings.HighSpeedControlEnabled = not Settings.HighSpeedControlEnabled
+	if Settings.HighSpeedControlEnabled then
+		ControlToggleBtn.Text = T("ctrlOn")
+		ControlToggleBtn.TextColor3 = Color3.fromRGB(100, 255, 140)
+		ControlToggleBtn.BackgroundColor3 = Color3.fromRGB(40, 58, 50)
+	else
+		ControlToggleBtn.Text = T("ctrlOff")
+		ControlToggleBtn.TextColor3 = Color3.fromRGB(255, 110, 110)
+		ControlToggleBtn.BackgroundColor3 = Color3.fromRGB(45, 50, 62)
+	end
+	SaveSettings()
+end)
+
+-- Strzały z tłumika + przycisk zębatki obok
+local ExhaustToggleBtn = Instance.new("TextButton")
+ExhaustToggleBtn.Size = UDim2.new(1, -64, 0, 34)
+ExhaustToggleBtn.Position = UDim2.new(0, 12, 0, 194)
+ExhaustToggleBtn.BackgroundColor3 = Color3.fromRGB(45, 50, 62)
+ExhaustToggleBtn.Text = Settings.ExhaustPopEnabled and T("exhaustOn") or T("exhaustOff")
+ExhaustToggleBtn.TextColor3 = Settings.ExhaustPopEnabled and Color3.fromRGB(255, 195, 90) or Color3.fromRGB(255, 100, 100)
+ExhaustToggleBtn.Font = Enum.Font.GothamBold
+ExhaustToggleBtn.TextSize = 12
+ExhaustToggleBtn.Parent = MainFrame
+Instance.new("UICorner", ExhaustToggleBtn).CornerRadius = UDim.new(0, 6)
+
+local GearBtn = Instance.new("TextButton")
+GearBtn.Name = "ExhaustGearButton"
+GearBtn.Size = UDim2.new(0, 34, 0, 34)
+GearBtn.Position = UDim2.new(1, -46, 0, 194)
+GearBtn.BackgroundColor3 = Color3.fromRGB(56, 62, 78)
+GearBtn.Text = "⚙️"
+GearBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+GearBtn.Font = Enum.Font.GothamBold
+GearBtn.TextSize = 15
+GearBtn.Parent = MainFrame
+Instance.new("UICorner", GearBtn).CornerRadius = UDim.new(0, 6)
+
+-- Panel ustawień zębatki
+local GearFrame = Instance.new("Frame")
+GearFrame.Name = "ExhaustSettingsFrame"
+GearFrame.Size = UDim2.new(0, 270, 0, 236)
+GearFrame.Position = UDim2.new(0.5, 180, 0.5, -118)
+GearFrame.BackgroundColor3 = Color3.fromRGB(26, 29, 36)
+GearFrame.BorderSizePixel = 0
+GearFrame.Active = true
+GearFrame.Draggable = true
+GearFrame.Visible = false
+GearFrame.Parent = SettingsGui
+Instance.new("UICorner", GearFrame).CornerRadius = UDim.new(0, 10)
+
+local GearTitle = Instance.new("TextLabel")
+GearTitle.Size = UDim2.new(1, -40, 0, 32)
+GearTitle.Position = UDim2.new(0, 10, 0, 4)
+GearTitle.BackgroundTransparency = 1
+GearTitle.Text = T("gearTitle")
+GearTitle.TextColor3 = Color3.fromRGB(255, 210, 110)
+GearTitle.Font = Enum.Font.GothamBold
+GearTitle.TextSize = 12
+GearTitle.TextXAlignment = Enum.TextXAlignment.Left
+GearTitle.Parent = GearFrame
+
+local GearCloseBtn = Instance.new("TextButton")
+GearCloseBtn.Size = UDim2.new(0, 26, 0, 26)
+GearCloseBtn.Position = UDim2.new(1, -32, 0, 7)
+GearCloseBtn.BackgroundColor3 = Color3.fromRGB(180, 60, 60)
+GearCloseBtn.Text = "X"
+GearCloseBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+GearCloseBtn.Font = Enum.Font.GothamBold
+GearCloseBtn.TextSize = 12
+GearCloseBtn.Parent = GearFrame
+Instance.new("UICorner", GearCloseBtn).CornerRadius = UDim.new(0, 5)
+
+GearCloseBtn.MouseButton1Click:Connect(function()
+	GearFrame.Visible = false
+end)
+
+local GearFeedbackLabel = Instance.new("TextLabel")
+GearFeedbackLabel.Size = UDim2.new(1, -20, 0, 20)
+GearFeedbackLabel.Position = UDim2.new(0, 10, 1, -26)
+GearFeedbackLabel.BackgroundTransparency = 1
+GearFeedbackLabel.Text = ""
+GearFeedbackLabel.TextColor3 = Color3.fromRGB(115, 255, 150)
+GearFeedbackLabel.Font = Enum.Font.GothamSemibold
+GearFeedbackLabel.TextSize = 11
+GearFeedbackLabel.TextXAlignment = Enum.TextXAlignment.Left
+GearFeedbackLabel.Parent = GearFrame
+
+local function CreateSettingRow(yPos, labelText, initialVal, minVal, maxVal, onChanged)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -20, 0, 34)
+	row.Position = UDim2.new(0, 10, 0, yPos)
+	row.BackgroundColor3 = Color3.fromRGB(34, 38, 48)
+	row.Parent = GearFrame
+	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(0.66, 0, 1, 0)
+	lbl.Position = UDim2.new(0, 8, 0, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = labelText
+	lbl.TextColor3 = Color3.fromRGB(225, 228, 236)
+	lbl.Font = Enum.Font.Gotham
+	lbl.TextSize = 11
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.Parent = row
+
+	local box = Instance.new("TextBox")
+	box.Size = UDim2.new(0, 68, 0, 24)
+	box.Position = UDim2.new(1, -74, 0, 5)
+	box.BackgroundColor3 = Color3.fromRGB(48, 53, 66)
+	box.Text = tostring(initialVal)
+	box.TextColor3 = Color3.fromRGB(120, 255, 160)
+	box.Font = Enum.Font.GothamBold
+	box.TextSize = 11
+	box.ClearTextOnFocus = false
+	box.Parent = row
+	Instance.new("UICorner", box).CornerRadius = UDim.new(0, 4)
+
+	box.FocusLost:Connect(function()
+		local num = tonumber(box.Text)
+		if num then
+			local clamped = math.clamp(num, minVal, maxVal)
+			onChanged(clamped)
+			box.Text = tostring(clamped)
+			SaveSettings()
+			GearFeedbackLabel.Text = T("savedNote")
+		else
+			box.Text = tostring(initialVal)
+		end
+	end)
+
+	return lbl, box
+end
+
+local intervalLbl, intervalBox = CreateSettingRow(42, T("intervalLabel"), Settings.PopInterval, 0.05, 5, function(v)
+	Settings.PopInterval = v
+	nextPopCooldown = 0
+end)
+
+local delayLbl, delayBox = CreateSettingRow(82, T("delayLabel"), Settings.ExhaustDelay, 0.1, 10, function(v)
+	Settings.ExhaustDelay = v
+end)
+
+local minSpdLbl, minSpdBox = CreateSettingRow(122, T("minSpeedLabel"), Settings.MinSpeedToTrigger, 5, 300, function(v)
+	Settings.MinSpeedToTrigger = v
+end)
+
+local stopSpdLbl, stopSpdBox = CreateSettingRow(162, T("stopSpeedLabel"), Settings.StopSpeedThreshold, 0, 250, function(v)
+	Settings.StopSpeedThreshold = v
+end)
+
+GearBtn.MouseButton1Click:Connect(function()
+	intervalBox.Text = tostring(Settings.PopInterval)
+	delayBox.Text = tostring(Settings.ExhaustDelay)
+	minSpdBox.Text = tostring(Settings.MinSpeedToTrigger)
+	stopSpdBox.Text = tostring(Settings.StopSpeedThreshold)
+	GearFrame.Visible = not GearFrame.Visible
+	if GearFrame.Visible then
+		GearFeedbackLabel.Text = ""
+	end
+end)
+
+ExhaustToggleBtn.MouseButton1Click:Connect(function()
+	Settings.ExhaustPopEnabled = not Settings.ExhaustPopEnabled
+	releaseTimer = 0
+	nextPopCooldown = 0
+	reachedTriggerSpeed = false
+	lastStatusText = ""
+	if Settings.ExhaustPopEnabled then
+		ExhaustToggleBtn.Text = T("exhaustOn")
+		ExhaustToggleBtn.TextColor3 = Color3.fromRGB(255, 195, 90)
+	else
+		ExhaustToggleBtn.Text = T("exhaustOff")
+		ExhaustToggleBtn.TextColor3 = Color3.fromRGB(255, 100, 100)
+	end
+	SaveSettings()
+end)
+
+-- Dropdown z BikePaint
+local DropdownBtn = Instance.new("TextButton")
+DropdownBtn.Size = UDim2.new(1, -24, 0, 34)
+DropdownBtn.Position = UDim2.new(0, 12, 0, 234)
+DropdownBtn.BackgroundColor3 = Color3.fromRGB(45, 50, 62)
+DropdownBtn.Text = Settings.SelectedPaintName and (T("selectedSkin") .. Settings.SelectedPaintName) or T("selectSkin")
+DropdownBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+DropdownBtn.Font = Enum.Font.GothamSemibold
+DropdownBtn.TextSize = 12
+DropdownBtn.Parent = MainFrame
+Instance.new("UICorner", DropdownBtn).CornerRadius = UDim.new(0, 6)
+
+local DropdownList = Instance.new("ScrollingFrame")
+DropdownList.Size = UDim2.new(1, -24, 0, 140)
+DropdownList.Position = UDim2.new(0, 12, 0, 274)
+DropdownList.BackgroundColor3 = Color3.fromRGB(30, 33, 42)
+DropdownList.BorderSizePixel = 0
+DropdownList.Visible = false
+DropdownList.ZIndex = 5
+DropdownList.ScrollBarThickness = 6
+DropdownList.Parent = MainFrame
+Instance.new("UICorner", DropdownList).CornerRadius = UDim.new(0, 6)
+
+local UIListLayout = Instance.new("UIListLayout")
+UIListLayout.Parent = DropdownList
+UIListLayout.SortOrder = Enum.SortOrder.Name
+UIListLayout.Padding = UDim.new(0, 2)
+
+local paintItems = BikePaintFolder and BikePaintFolder:GetChildren() or {}
+for _, item in ipairs(paintItems) do
+	if item:IsA("Folder") then
+		local OptionBtn = Instance.new("TextButton")
+		OptionBtn.Name = item.Name
+		OptionBtn.Size = UDim2.new(1, -8, 0, 28)
+		OptionBtn.BackgroundColor3 = Color3.fromRGB(40, 44, 56)
+		OptionBtn.Text = "  " .. item.Name
+		OptionBtn.TextColor3 = Color3.fromRGB(230, 230, 230)
+		OptionBtn.Font = Enum.Font.Gotham
+		OptionBtn.TextSize = 12
+		OptionBtn.TextXAlignment = Enum.TextXAlignment.Left
+		OptionBtn.ZIndex = 6
+		OptionBtn.Parent = DropdownList
+		Instance.new("UICorner", OptionBtn).CornerRadius = UDim.new(0, 4)
+
+		OptionBtn.MouseButton1Click:Connect(function()
+			Settings.SelectedPaintName = item.Name
+			DropdownBtn.Text = T("selectedSkin") .. item.Name
+			DropdownList.Visible = false
+			SaveSettings()
+		end)
+	end
+end
+
+DropdownList.CanvasSize = UDim2.new(0, 0, 0, #paintItems * 30)
+
+DropdownBtn.MouseButton1Click:Connect(function()
+	DropdownList.Visible = not DropdownList.Visible
+end)
+
+local ApplyBtn = Instance.new("TextButton")
+ApplyBtn.Size = UDim2.new(1, -24, 0, 38)
+ApplyBtn.Position = UDim2.new(0, 12, 0, 278)
+ApplyBtn.BackgroundColor3 = Color3.fromRGB(46, 160, 85)
+ApplyBtn.Text = T("applySkin")
+ApplyBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+ApplyBtn.Font = Enum.Font.GothamBold
+ApplyBtn.TextSize = 13
+ApplyBtn.ZIndex = 2
+ApplyBtn.Parent = MainFrame
+Instance.new("UICorner", ApplyBtn).CornerRadius = UDim.new(0, 8)
+
+local StatusLabel = Instance.new("TextLabel")
+StatusLabel.Size = UDim2.new(1, -24, 0, 145)
+StatusLabel.Position = UDim2.new(0, 12, 0, 324)
+StatusLabel.BackgroundTransparency = 1
+StatusLabel.Text = T("initialStatus")
+StatusLabel.TextColor3 = Color3.fromRGB(170, 175, 190)
+StatusLabel.Font = Enum.Font.Gotham
+StatusLabel.TextSize = 12
+StatusLabel.TextWrapped = true
+StatusLabel.TextYAlignment = Enum.TextYAlignment.Top
+StatusLabel.Parent = MainFrame
+
+local function SetStatusOnce(text, color)
+	if lastStatusText ~= text then
+		lastStatusText = text
+		StatusLabel.Text = text
+		StatusLabel.TextColor3 = color
+	end
+end
+
+local function RefreshLanguageTexts()
+	TitleLabel.Text = T("title")
+	ExitBtn.Text = T("exit")
+	LangBtn.Text = T("langBtn")
+	PowerLabel.Text = T("powerLabel")
+	ApplyBtn.Text = T("applySkin")
+	GearTitle.Text = T("gearTitle")
+	intervalLbl.Text = T("intervalLabel")
+	delayLbl.Text = T("delayLabel")
+	minSpdLbl.Text = T("minSpeedLabel")
+	stopSpdLbl.Text = T("stopSpeedLabel")
+
+	SpeedToggleBtn.Text = Settings.SpeedBoostEnabled and T("speedOn") or T("speedOff")
+	ControlToggleBtn.Text = Settings.HighSpeedControlEnabled and T("ctrlOn") or T("ctrlOff")
+	ExhaustToggleBtn.Text = Settings.ExhaustPopEnabled and T("exhaustOn") or T("exhaustOff")
+	DropdownBtn.Text = Settings.SelectedPaintName and (T("selectedSkin") .. Settings.SelectedPaintName) or T("selectSkin")
+
+	lastStatusText = ""
+	StatusLabel.Text = T("initialStatus")
+end
+
+LangBtn.MouseButton1Click:Connect(function()
+	Settings.Language = (Settings.Language == "PL") and "EN" or "PL"
+	RefreshLanguageTexts()
+	SaveSettings()
+end)
+
+ApplyBtn.MouseButton1Click:Connect(function()
+	if not Settings.SelectedPaintName then
+		lastStatusText = ""
+		StatusLabel.Text = T("pickSkinFirst")
+		StatusLabel.TextColor3 = Color3.fromRGB(255, 200, 80)
+		return
+	end
+
+	local success, msg = ApplySkinToBike(Settings.SelectedPaintName)
+	lastStatusText = ""
+	StatusLabel.Text = (success and "✅ " or "❌ ") .. msg
+	StatusLabel.TextColor3 = success and Color3.fromRGB(100, 255, 130) or Color3.fromRGB(255, 100, 100)
+	SaveSettings()
+end)
+
+task.spawn(function()
+	while ScreenGui and ScreenGui.Parent do
+		pcall(function()
+			local bike = GetMyBike()
+			if bike then
+				CurrentBikeLabel.Text = T("currentBike") .. DetectBikeType(bike)
+			else
+				CurrentBikeLabel.Text = T("noBike")
+			end
+		end)
+		task.wait(1)
+	end
+end)
+
+-- ==========================================
+-- GŁÓWNA PĘTLA (STABILNA, CHRONIONA)
+-- ==========================================
+RunService.Heartbeat:Connect(function(dt)
+	if not ScreenGui or not ScreenGui.Parent then return end
+	if dt <= 0.001 or dt > 0.05 then return end
+
+	pcall(function()
+		local bike = GetMyBike()
+		if not bike then
+			releaseTimer = 0
+			nextPopCooldown = 0
+			reachedTriggerSpeed = false
+			return
+		end
+
+		local seat = bike:FindFirstChild("Seat")
+		local root = bike:FindFirstChild("Root") or bike:FindFirstChild("Body_Col") or seat
+		if not (root and root:IsA("BasePart")) then return end
+
+		local vel = root.AssemblyLinearVelocity
+		if vel.Magnitude ~= vel.Magnitude or vel.Magnitude > 900 then return end
+
+		local currentSpeed = GetCurrentSpeed(root)
+		local holdingW = UserInputService:IsKeyDown(Enum.KeyCode.W)
+
+		if Settings.SpeedBoostEnabled and holdingW then
+			local flatForward = Vector3.new(root.CFrame.LookVector.X, 0, root.CFrame.LookVector.Z)
+			if flatForward.Magnitude > 0.05 then
+				flatForward = flatForward.Unit
+				local addVel = math.clamp(Settings.BoostPower * dt * 1.4, 0, 3.5)
+				root.AssemblyLinearVelocity = vel + (flatForward * addVel)
+			end
+		end
+
+		if Settings.HighSpeedControlEnabled and currentSpeed >= 65 then
+			local cf = root.CFrame
+			local flatRight = Vector3.new(cf.RightVector.X, 0, cf.RightVector.Z)
+			if flatRight.Magnitude > 0.01 then
+				flatRight = flatRight.Unit
+				local vNow = root.AssemblyLinearVelocity
+				local sideSpeed = vNow:Dot(flatRight)
+				root.AssemblyLinearVelocity = vNow - (flatRight * (sideSpeed * math.clamp(dt * 2.5, 0, 0.2)))
+			end
+		end
+
+		if Settings.ExhaustPopEnabled then
+			local bikeType = DetectBikeType(bike)
+			if IsElectricBike(bike, bikeType) then
+				releaseTimer = 0
+				nextPopCooldown = 0
+				reachedTriggerSpeed = false
+				SetStatusOnce(T("electricOnly"), Color3.fromRGB(255, 200, 80))
+			else
+				local silencer = FindSilencerPart(bike)
+				if not silencer then
+					releaseTimer = 0
+					nextPopCooldown = 0
+					reachedTriggerSpeed = false
+					SetStatusOnce(T("noSilencer"), Color3.fromRGB(255, 100, 100))
+				else
+					if currentSpeed >= Settings.MinSpeedToTrigger then
+						reachedTriggerSpeed = true
+					end
+
+					if currentSpeed < Settings.StopSpeedThreshold then
+						releaseTimer = 0
+						nextPopCooldown = 0
+						reachedTriggerSpeed = false
+						SetStatusOnce(string.format(T("belowStop"), math.floor(Settings.StopSpeedThreshold), math.floor(Settings.MinSpeedToTrigger)), Color3.fromRGB(170, 175, 190))
+					elseif holdingW then
+						releaseTimer = 0
+						nextPopCooldown = 0
+						if reachedTriggerSpeed then
+							SetStatusOnce(string.format(T("holdRelease"), math.floor(currentSpeed), Settings.ExhaustDelay), Color3.fromRGB(100, 255, 140))
+						else
+							SetStatusOnce(string.format(T("reachMin"), math.floor(Settings.MinSpeedToTrigger), math.floor(currentSpeed)), Color3.fromRGB(255, 215, 110))
+						end
+					else
+						if reachedTriggerSpeed then
+							releaseTimer = releaseTimer + dt
+							if releaseTimer >= Settings.ExhaustDelay then
+								SetStatusOnce(string.format(T("popping"), math.floor(currentSpeed), Settings.PopInterval), Color3.fromRGB(255, 195, 90))
+								nextPopCooldown = nextPopCooldown - dt
+								if nextPopCooldown <= 0 then
+									TriggerExhaustPop(silencer, root)
+									nextPopCooldown = Settings.PopInterval
+								end
+							else
+								local leftSec = math.max(0, Settings.ExhaustDelay - releaseTimer)
+								SetStatusOnce(string.format(T("waitingPop"), leftSec), Color3.fromRGB(120, 220, 255))
+							end
+						else
+							SetStatusOnce(string.format(T("needMinHint"), math.floor(Settings.MinSpeedToTrigger)), Color3.fromRGB(170, 175, 190))
+						end
+					end
+				end
+			end
+		else
+			releaseTimer = 0
+			nextPopCooldown = 0
+			reachedTriggerSpeed = false
+		end
+	end)
+end)
