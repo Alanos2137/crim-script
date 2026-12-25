@@ -1,0 +1,812 @@
+-- Lunera GUI | TSB | made by sigmaboy611
+-- Minimalistyczny, czysty layout: bez zawalonych kafelków, cienkie linie podziału, gotowe kropki kolorów + Auto Fishing 1:1
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
+local CollectionService = game:GetService("CollectionService")
+local RunService = game:GetService("RunService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+
+local lp = Players.LocalPlayer
+local playerGui = lp:WaitForChild("PlayerGui")
+
+if playerGui:FindFirstChild("LuneraTSB_GUI") then
+	playerGui.LuneraTSB_GUI:Destroy()
+end
+
+-- Czcionka Montserrat z fallbackiem
+local function getFont(weight)
+	local ok, f = pcall(function()
+		return Font.fromName("Montserrat", weight or Enum.FontWeight.Medium)
+	end)
+	if ok and f then return f end
+	if weight == Enum.FontWeight.ExtraBold or weight == Enum.FontWeight.Bold then
+		return Font.fromEnum(Enum.Font.GothamBold)
+	end
+	return Font.fromEnum(Enum.Font.GothamMedium)
+end
+
+local FONT_TITLE = getFont(Enum.FontWeight.ExtraBold)
+local FONT_BOLD = getFont(Enum.FontWeight.Bold)
+local FONT_BODY = getFont(Enum.FontWeight.Medium)
+
+local function applyFont(lbl, fontObj, size)
+	lbl.FontFace = fontObj
+	if size then lbl.TextSize = size end
+end
+
+-- ===================== TŁUMACZENIA (DOMYŚLNIE EN) =====================
+local LANG = {
+	en = {
+		loading = "Loading TSB...",
+		autofarm = "Autofarm",
+		settings = "Settings",
+		status_off = "Idle",
+		status_wait = "Waiting...",
+		status_reel = "Reeling",
+		status_bite = "Bite! Clicking",
+		status_cast = "Casting",
+		status_walk = "Moving to spot",
+		status_mark = "Waiting for mark",
+		bites = "Catches",
+		auto_fishing = "Auto Fishing",
+		language_row = "Polish Language",
+		rgb_row = "RGB Outline",
+		color_row = "Accent Color",
+		keybind_row = "Toggle Key",
+		keybind_press = "Press key...",
+		save_notice = "Auto-saved",
+	},
+	pl = {
+		loading = "Ładowanie TSB...",
+		autofarm = "Autofarm",
+		settings = "Ustawienia",
+		status_off = "Wyłączone",
+		status_wait = "Czekam...",
+		status_reel = "Holuję",
+		status_bite = "Branie! Klikam",
+		status_cast = "Zarzucam",
+		status_walk = "Idę do łowiska",
+		status_mark = "Czekam na znak",
+		bites = "Brania",
+		auto_fishing = "Auto Fishing",
+		language_row = "Język polski",
+		rgb_row = "RGB Outline",
+		color_row = "Kolor akcentu",
+		keybind_row = "Klawisz ukrywania",
+		keybind_press = "Wciśnij...",
+		save_notice = "Zapisano",
+	},
+}
+
+-- ===================== PRESETY KOLORÓW =====================
+local COLOR_PRESETS = {
+	{ 88, 166, 255 },  -- Niebieski
+	{ 155, 110, 255 }, -- Fiolet
+	{ 46, 204, 113 },  -- Zielony
+	{ 255, 99, 132 },  -- Różowy
+	{ 255, 168, 76 },  -- Pomarańcz
+	{ 225, 230, 240 }, -- Biały
+}
+
+-- ===================== ZAPIS USTAWIEŃ =====================
+local SAVE_FILE = "lunera_tsb_settings_v5.json"
+local fallbackSave = nil
+
+local settingsData = {
+	Lang = "en",
+	RGBMode = false,
+	R = 88,
+	G = 166,
+	B = 255,
+	Keybind = "RightShift",
+}
+
+local function loadSettings()
+	local raw
+	if typeof(isfile) == "function" and typeof(readfile) == "function" then
+		pcall(function()
+			if isfile(SAVE_FILE) then raw = readfile(SAVE_FILE) end
+		end)
+	end
+	if not raw then raw = fallbackSave end
+	if raw then
+		local ok, d = pcall(function() return HttpService:JSONDecode(raw) end)
+		if ok and type(d) == "table" then
+			if d.Lang == "en" or d.Lang == "pl" then settingsData.Lang = d.Lang end
+			if type(d.RGBMode) == "boolean" then settingsData.RGBMode = d.RGBMode end
+			if type(d.R) == "number" then settingsData.R = math.clamp(math.floor(d.R), 0, 255) end
+			if type(d.G) == "number" then settingsData.G = math.clamp(math.floor(d.G), 0, 255) end
+			if type(d.B) == "number" then settingsData.B = math.clamp(math.floor(d.B), 0, 255) end
+			if type(d.Keybind) == "string" and Enum.KeyCode[d.Keybind] then settingsData.Keybind = d.Keybind end
+		end
+	end
+end
+
+local function saveSettings()
+	local enc = HttpService:JSONEncode(settingsData)
+	fallbackSave = enc
+	if typeof(writefile) == "function" then
+		pcall(function() writefile(SAVE_FILE, enc) end)
+	end
+end
+
+loadSettings()
+
+local function T(k)
+	local dict = LANG[settingsData.Lang] or LANG.en
+	return dict[k] or k
+end
+
+local function customColor()
+	return Color3.fromRGB(settingsData.R, settingsData.G, settingsData.B)
+end
+
+-- ===================== ROOT GUI =====================
+local gui = Instance.new("ScreenGui")
+gui.Name = "LuneraTSB_GUI"
+gui.ResetOnSpawn = false
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.Parent = playerGui
+
+local function corner(inst, r)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, r)
+	c.Parent = inst
+end
+
+local function stroke(inst, col, th, tr)
+	local s = Instance.new("UIStroke")
+	s.Color = col
+	s.Thickness = th or 1.2
+	s.Transparency = tr or 0
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	s.Parent = inst
+	return s
+end
+
+-- Kompaktowy pill switch
+local function createSwitch(parent, initialState, onChanged)
+	local track = Instance.new("TextButton")
+	track.Size = UDim2.fromOffset(42, 22)
+	track.Position = UDim2.new(1, -46, 0.5, -11)
+	track.Text = ""
+	track.AutoButtonColor = false
+	track.BackgroundColor3 = Color3.fromRGB(30, 33, 44)
+	track.Parent = parent
+	corner(track, 999)
+	local trackStroke = stroke(track, Color3.fromRGB(58, 64, 82), 1, 0.25)
+
+	local knob = Instance.new("Frame")
+	knob.Size = UDim2.fromOffset(16, 16)
+	knob.Position = initialState and UDim2.fromOffset(23, 3) or UDim2.fromOffset(3, 3)
+	knob.BackgroundColor3 = Color3.fromRGB(235, 240, 250)
+	knob.Parent = track
+	corner(knob, 999)
+
+	local state = initialState
+	local accent = customColor()
+
+	local function paint(animate)
+		local targetPos = state and UDim2.fromOffset(23, 3) or UDim2.fromOffset(3, 3)
+		local targetBg = state and Color3.fromRGB(24, 30, 42) or Color3.fromRGB(30, 33, 44)
+		local targetStroke = state and accent or Color3.fromRGB(58, 64, 82)
+		local targetKnob = state and accent or Color3.fromRGB(185, 193, 212)
+
+		if animate then
+			local info = TweenInfo.new(0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+			TweenService:Create(knob, info, { Position = targetPos, BackgroundColor3 = targetKnob }):Play()
+			TweenService:Create(track, info, { BackgroundColor3 = targetBg }):Play()
+			TweenService:Create(trackStroke, info, { Color = targetStroke }):Play()
+		else
+			knob.Position = targetPos
+			knob.BackgroundColor3 = targetKnob
+			track.BackgroundColor3 = targetBg
+			trackStroke.Color = targetStroke
+		end
+	end
+
+	paint(false)
+
+	track.MouseButton1Click:Connect(function()
+		state = not state
+		paint(true)
+		if onChanged then onChanged(state) end
+	end)
+
+	return {
+		SetAccent = function(col)
+			accent = col
+			paint(false)
+		end,
+	}
+end
+
+-- ===================== LOADING SCREEN =====================
+local loadOverlay = Instance.new("Frame")
+loadOverlay.Size = UDim2.fromScale(1, 1)
+loadOverlay.BackgroundColor3 = Color3.fromRGB(6, 7, 10)
+loadOverlay.BorderSizePixel = 0
+loadOverlay.ZIndex = 80
+loadOverlay.Parent = gui
+
+local loadCard = Instance.new("Frame")
+loadCard.Size = UDim2.fromOffset(280, 104)
+loadCard.Position = UDim2.fromScale(0.5, 0.5)
+loadCard.AnchorPoint = Vector2.new(0.5, 0.5)
+loadCard.BackgroundColor3 = Color3.fromRGB(12, 13, 18)
+loadCard.ZIndex = 81
+loadCard.Parent = loadOverlay
+corner(loadCard, 14)
+stroke(loadCard, Color3.fromRGB(45, 50, 66), 1, 0.2)
+
+local loadTitle = Instance.new("TextLabel")
+loadTitle.Size = UDim2.new(1, 0, 0, 30)
+loadTitle.Position = UDim2.fromOffset(0, 14)
+loadTitle.BackgroundTransparency = 1
+loadTitle.Text = "LUNERA"
+loadTitle.TextColor3 = Color3.new(1, 1, 1)
+loadTitle.ZIndex = 82
+loadTitle.Parent = loadCard
+applyFont(loadTitle, FONT_TITLE, 21)
+local loadGrad = Instance.new("UIGradient")
+loadGrad.Parent = loadTitle
+
+local loadSub = Instance.new("TextLabel")
+loadSub.Size = UDim2.new(1, 0, 0, 18)
+loadSub.Position = UDim2.fromOffset(0, 44)
+loadSub.BackgroundTransparency = 1
+loadSub.TextColor3 = Color3.fromRGB(140, 148, 166)
+loadSub.Text = T("loading")
+loadSub.ZIndex = 82
+loadSub.Parent = loadCard
+applyFont(loadSub, FONT_BODY, 11)
+
+local loadTrack = Instance.new("Frame")
+loadTrack.Size = UDim2.new(1, -36, 0, 4)
+loadTrack.Position = UDim2.fromOffset(18, 78)
+loadTrack.BackgroundColor3 = Color3.fromRGB(26, 29, 38)
+loadTrack.ZIndex = 82
+loadTrack.Parent = loadCard
+corner(loadTrack, 999)
+
+local loadFill = Instance.new("Frame")
+loadFill.Size = UDim2.new(0, 0, 1, 0)
+loadFill.BackgroundColor3 = customColor()
+loadFill.ZIndex = 83
+loadFill.Parent = loadTrack
+corner(loadFill, 999)
+
+-- ===================== GŁÓWNE OKNO (LEKKIE, PRZEJRZYSTE) =====================
+local main = Instance.new("Frame")
+main.Size = UDim2.fromOffset(560, 325)
+main.Position = UDim2.fromScale(0.5, 0.5)
+main.AnchorPoint = Vector2.new(0.5, 0.5)
+main.BackgroundColor3 = Color3.fromRGB(9, 10, 14)
+main.Visible = false
+main.ClipsDescendants = true
+main.Parent = gui
+corner(main, 14)
+local mainStroke = stroke(main, customColor(), 1.2, 0.25)
+
+-- Topbar
+local topbar = Instance.new("Frame")
+topbar.Size = UDim2.new(1, 0, 0, 46)
+topbar.BackgroundColor3 = Color3.fromRGB(12, 13, 18)
+topbar.BorderSizePixel = 0
+topbar.Parent = main
+
+local topDivider = Instance.new("Frame")
+topDivider.Size = UDim2.new(1, 0, 0, 1)
+topDivider.Position = UDim2.new(0, 0, 1, -1)
+topDivider.BackgroundColor3 = Color3.fromRGB(28, 31, 42)
+topDivider.BorderSizePixel = 0
+topDivider.Parent = topbar
+
+local brandLabel = Instance.new("TextLabel")
+brandLabel.Size = UDim2.new(0, 106, 1, 0)
+brandLabel.Position = UDim2.fromOffset(18, 0)
+brandLabel.BackgroundTransparency = 1
+brandLabel.TextXAlignment = Enum.TextXAlignment.Left
+brandLabel.Text = "LUNERA"
+brandLabel.TextColor3 = Color3.new(1, 1, 1)
+brandLabel.Parent = topbar
+applyFont(brandLabel, FONT_TITLE, 18)
+local brandGrad = Instance.new("UIGradient")
+brandGrad.Parent = brandLabel
+
+local metaLabel = Instance.new("TextLabel")
+metaLabel.Size = UDim2.new(0, 220, 1, 0)
+metaLabel.Position = UDim2.fromOffset(118, 0)
+metaLabel.BackgroundTransparency = 1
+metaLabel.TextXAlignment = Enum.TextXAlignment.Left
+metaLabel.TextColor3 = Color3.fromRGB(120, 128, 146)
+metaLabel.Text = "made by jebaczydow777 • TSB"
+metaLabel.Parent = topbar
+applyFont(metaLabel, FONT_BODY, 11)
+
+local hideBtn = Instance.new("TextButton")
+hideBtn.Size = UDim2.fromOffset(28, 24)
+hideBtn.Position = UDim2.new(1, -38, 0.5, -12)
+hideBtn.BackgroundTransparency = 1
+hideBtn.TextColor3 = Color3.fromRGB(165, 173, 192)
+hideBtn.Text = "×"
+hideBtn.Parent = topbar
+applyFont(hideBtn, FONT_BOLD, 17)
+
+-- Prawy sidebar (bez ciężkiego boxa — tylko pionowa linia oddzielająca)
+local vDivider = Instance.new("Frame")
+vDivider.Size = UDim2.new(0, 1, 1, -46)
+vDivider.Position = UDim2.new(1, -138, 0, 46)
+vDivider.BackgroundColor3 = Color3.fromRGB(28, 31, 42)
+vDivider.BorderSizePixel = 0
+vDivider.Parent = main
+
+local navPanel = Instance.new("Frame")
+navPanel.Size = UDim2.new(0, 137, 1, -46)
+navPanel.Position = UDim2.new(1, -137, 0, 46)
+navPanel.BackgroundTransparency = 1
+navPanel.Parent = main
+
+local function makeNavTab(yPos)
+	local b = Instance.new("TextButton")
+	b.Size = UDim2.new(1, -16, 0, 34)
+	b.Position = UDim2.fromOffset(8, yPos)
+	b.BackgroundColor3 = Color3.fromRGB(18, 20, 28)
+	b.TextColor3 = Color3.fromRGB(150, 158, 178)
+	b.AutoButtonColor = false
+	b.Parent = navPanel
+	corner(b, 8)
+	applyFont(b, FONT_BOLD, 12)
+	local s = stroke(b, Color3.fromRGB(48, 54, 72), 1, 0.65)
+	return b, s
+end
+
+local navAutofarm, navAutofarmStroke = makeNavTab(16)
+local navSettings, navSettingsStroke = makeNavTab(56)
+
+local keyHintLabel = Instance.new("TextLabel")
+keyHintLabel.Size = UDim2.new(1, -16, 0, 22)
+keyHintLabel.Position = UDim2.new(0, 8, 1, -30)
+keyHintLabel.BackgroundTransparency = 1
+keyHintLabel.TextColor3 = Color3.fromRGB(115, 122, 140)
+keyHintLabel.Parent = navPanel
+applyFont(keyHintLabel, FONT_BODY, 11)
+
+-- Lewy obszar treści
+local contentArea = Instance.new("Frame")
+contentArea.Size = UDim2.new(1, -138, 1, -46)
+contentArea.Position = UDim2.fromOffset(0, 46)
+contentArea.BackgroundTransparency = 1
+contentArea.Parent = main
+
+-- Helper: lekki wiersz z cienką linią na dole (zero ciężkich kafelków)
+local function makeCleanRow(parent, yPos, showLine)
+	local r = Instance.new("Frame")
+	r.Size = UDim2.new(1, -36, 0, 44)
+	r.Position = UDim2.fromOffset(18, yPos)
+	r.BackgroundTransparency = 1
+	r.Parent = parent
+
+	if showLine ~= false then
+		local line = Instance.new("Frame")
+		line.Size = UDim2.new(1, 0, 0, 1)
+		line.Position = UDim2.new(0, 0, 1, -1)
+		line.BackgroundColor3 = Color3.fromRGB(26, 29, 39)
+		line.BorderSizePixel = 0
+		line.Parent = r
+	end
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, -110, 1, 0)
+	lbl.Position = UDim2.fromOffset(0, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.TextColor3 = Color3.fromRGB(225, 230, 242)
+	lbl.Parent = r
+	applyFont(lbl, FONT_BODY, 13)
+
+	return r, lbl
+end
+
+-- ===================== STRONA AUTOFARM =====================
+local pageAutofarm = Instance.new("Frame")
+pageAutofarm.Size = UDim2.fromScale(1, 1)
+pageAutofarm.BackgroundTransparency = 1
+pageAutofarm.Parent = contentArea
+
+local statBar = Instance.new("Frame")
+statBar.Size = UDim2.new(1, -36, 0, 58)
+statBar.Position = UDim2.fromOffset(18, 18)
+statBar.BackgroundColor3 = Color3.fromRGB(15, 17, 23)
+statBar.Parent = pageAutofarm
+corner(statBar, 10)
+stroke(statBar, Color3.fromRGB(32, 36, 48), 1, 0.25)
+
+local statusText = Instance.new("TextLabel")
+statusText.Size = UDim2.new(0.6, -14, 1, 0)
+statusText.Position = UDim2.fromOffset(14, 0)
+statusText.BackgroundTransparency = 1
+statusText.TextXAlignment = Enum.TextXAlignment.Left
+statusText.TextColor3 = Color3.new(1, 1, 1)
+statusText.Parent = statBar
+applyFont(statusText, FONT_BOLD, 14)
+
+local catchesText = Instance.new("TextLabel")
+catchesText.Size = UDim2.new(0.4, -14, 1, 0)
+catchesText.Position = UDim2.new(0.6, 0, 0, 0)
+catchesText.BackgroundTransparency = 1
+catchesText.TextXAlignment = Enum.TextXAlignment.Right
+catchesText.TextColor3 = Color3.fromRGB(145, 154, 176)
+catchesText.Parent = statBar
+applyFont(catchesText, FONT_BODY, 13)
+
+local farmRow, farmRowLabel = makeCleanRow(pageAutofarm, 88, false)
+
+-- ===================== STRONA SETTINGS (CZYSTA, BEZ PRZEPEŁNIENIA) =====================
+local pageSettings = Instance.new("Frame")
+pageSettings.Size = UDim2.fromScale(1, 1)
+pageSettings.BackgroundTransparency = 1
+pageSettings.Visible = false
+pageSettings.Parent = contentArea
+
+local langRow, langLbl = makeCleanRow(pageSettings, 14, true)
+local rgbRow, rgbRowLbl = makeCleanRow(pageSettings, 62, true)
+local keyRow, keyLbl = makeCleanRow(pageSettings, 110, true)
+local colorRow, colorLbl = makeCleanRow(pageSettings, 158, false)
+
+local keyBindBtn = Instance.new("TextButton")
+keyBindBtn.Size = UDim2.fromOffset(96, 26)
+keyBindBtn.Position = UDim2.new(1, -100, 0.5, -13)
+keyBindBtn.BackgroundColor3 = Color3.fromRGB(22, 25, 34)
+keyBindBtn.TextColor3 = Color3.fromRGB(225, 232, 245)
+keyBindBtn.Text = settingsData.Keybind
+keyBindBtn.Parent = keyRow
+corner(keyBindBtn, 6)
+applyFont(keyBindBtn, FONT_BOLD, 11)
+local keyBindStroke = stroke(keyBindBtn, Color3.fromRGB(54, 60, 78), 1, 0.3)
+
+-- Małe kropki presetów kolorów w jednym wierszu
+local presetDots = {}
+local dotStartX = 1 - 1
+for i, rgb in ipairs(COLOR_PRESETS) do
+	local dot = Instance.new("TextButton")
+	dot.Size = UDim2.fromOffset(18, 18)
+	dot.Position = UDim2.new(1, -((#COLOR_PRESETS - i + 1) * 24) + 2, 0.5, -9)
+	dot.Text = ""
+	dot.BackgroundColor3 = Color3.fromRGB(rgb[1], rgb[2], rgb[3])
+	dot.Parent = colorRow
+	corner(dot, 999)
+	local ds = stroke(dot, Color3.new(1, 1, 1), 1.5, 1)
+	table.insert(presetDots, { dot = dot, stroke = ds, rgb = rgb })
+
+	dot.MouseButton1Click:Connect(function()
+		settingsData.R, settingsData.G, settingsData.B = rgb[1], rgb[2], rgb[3]
+		settingsData.RGBMode = false
+		saveSettings()
+		applyTheme()
+	end)
+end
+
+local saveNote = Instance.new("TextLabel")
+saveNote.Size = UDim2.new(1, -36, 0, 20)
+saveNote.Position = UDim2.new(0, 18, 1, -28)
+saveNote.BackgroundTransparency = 1
+saveNote.TextXAlignment = Enum.TextXAlignment.Left
+saveNote.TextColor3 = Color3.fromRGB(90, 200, 140)
+saveNote.Parent = pageSettings
+applyFont(saveNote, FONT_BODY, 11)
+
+-- ===================== DRAG =====================
+do
+	local dragging, dragInput, dragStart, startPos
+	topbar.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = input.Position
+			startPos = main.Position
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then dragging = false end
+			end)
+		end
+	end)
+	topbar.InputChanged:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+			dragInput = input
+		end
+	end)
+	UserInputService.InputChanged:Connect(function(input)
+		if input == dragInput and dragging then
+			local delta = input.Position - dragStart
+			main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+		end
+	end)
+end
+
+-- ===================== LOGIKA AUTO FISHING (1:1) =====================
+local holding = false
+local function mouse(down)
+	if holding == down then return end
+	holding = down
+	local v = workspace.CurrentCamera.ViewportSize
+	VirtualInputManager:SendMouseButtonEvent(v.X * 0.75, v.Y * 0.5, 0, down, game, 0)
+end
+
+local function flat(a, b)
+	return ((a - b) * Vector3.new(1, 0, 1)).Magnitude
+end
+
+local function nearestPrompt(pos)
+	local best, dist
+	for _, p in CollectionService:GetTagged("FishingPrompt") do
+		local a = p.Parent
+		if a and a:IsA("Attachment") then
+			local d = (a.WorldPosition - pos).Magnitude
+			if not dist or d < dist then best, dist = p, d end
+		end
+	end
+	return best
+end
+
+local function hasMark(head)
+	local thrown = workspace:FindFirstChild("Thrown")
+	if not thrown then return false end
+	for _, m in thrown:GetDescendants() do
+		if m.Name == "ExclamationMark" and m:IsA("Model") then
+			local p = m:GetPivot().Position
+			if flat(p, head.Position) < 2.5 and p.Y > head.Position.Y then return true end
+		end
+	end
+	return false
+end
+
+local function reelTrack()
+	for _, g in lp.PlayerGui:GetChildren() do
+		if g.Name == "FishingMinigame" and g.Enabled and (g:IsA("ScreenGui") or g.AlwaysOnTop) then
+			local root = g:FindFirstChild("Root")
+			return root and root.Bar.Track
+		end
+	end
+end
+
+local autoFishingActive = false
+local bitesCount = 0
+local statusKey = "status_off"
+
+local function refreshFarmUI()
+	statusText.Text = T(statusKey)
+	catchesText.Text = T("bites") .. ": " .. tostring(bitesCount)
+	farmRowLabel.Text = T("auto_fishing")
+end
+
+local function runAutoFishingLoop()
+	local last, clicked = nil, false
+	local busy = os.clock()
+	while autoFishingActive do
+		local char = lp.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local root = char and char:FindFirstChild("HumanoidRootPart")
+		local head = char and char:FindFirstChild("Head")
+		local prompt = root and nearestPrompt(root.Position)
+		if not (hum and head and prompt and hum.Health > 0) then
+			mouse(false)
+			statusKey = "status_wait"
+			refreshFarmUI()
+			task.wait(1)
+			continue
+		end
+		local track = reelTrack()
+		local mark = hasMark(head)
+		if not mark then clicked = false end
+		if track then
+			busy = os.clock()
+			local hook = 1 - track.Hook.Position.Y.Scale + track.Hook.Size.Y.Scale / 2
+			local fish = 1 - track.Fish.Position.Y.Scale
+			local speed = last and (hook - last) or 0
+			last = hook
+			statusKey = "status_reel"
+			refreshFarmUI()
+			mouse(fish > hook + speed * 8)
+			RunService.RenderStepped:Wait()
+		elseif mark and not clicked then
+			clicked, last, busy = true, nil, os.clock()
+			statusKey = "status_bite"
+			refreshFarmUI()
+			mouse(false)
+			mouse(true)
+			task.wait(0.08)
+			mouse(false)
+			bitesCount += 1
+			refreshFarmUI()
+		elseif prompt.Enabled then
+			mouse(false)
+			hum:MoveTo(root.Position)
+			statusKey = "status_cast"
+			refreshFarmUI()
+			task.wait(1.2)
+			if autoFishingActive and prompt.Enabled then
+				prompt:InputHoldBegin()
+				task.wait(prompt.HoldDuration + 0.15)
+				prompt:InputHoldEnd()
+				busy = os.clock()
+				task.wait(2)
+			end
+		else
+			mouse(false)
+			local goal = prompt.Parent.WorldPosition
+			local far = flat(root.Position, goal) > 20
+			if far or os.clock() - busy > 45 then
+				statusKey = "status_walk"
+				refreshFarmUI()
+				hum:MoveTo(goal)
+			else
+				statusKey = "status_mark"
+				refreshFarmUI()
+			end
+			task.wait(0.05)
+		end
+	end
+	mouse(false)
+	statusKey = "status_off"
+	refreshFarmUI()
+end
+
+-- ===================== SWITCHE =====================
+local farmSwitch = createSwitch(farmRow, false, function(on)
+	autoFishingActive = on
+	refreshFarmUI()
+	if autoFishingActive then task.spawn(runAutoFishingLoop) end
+end)
+
+local langSwitch = createSwitch(langRow, settingsData.Lang == "pl", function(isPl)
+	settingsData.Lang = isPl and "pl" or "en"
+	saveSettings()
+	applyTheme()
+end)
+
+local rgbSwitch = createSwitch(rgbRow, settingsData.RGBMode, function(on)
+	settingsData.RGBMode = on
+	saveSettings()
+	applyTheme()
+end)
+
+-- ===================== MOTYW, ZAKŁADKI & KEYBIND =====================
+local listeningForKey = false
+local activeAccent = customColor()
+
+local function paintTabs()
+	local info = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	local farmActive = pageAutofarm.Visible
+	local setActive = pageSettings.Visible
+
+	TweenService:Create(navAutofarm, info, {
+		BackgroundColor3 = farmActive and Color3.fromRGB(22, 25, 34) or Color3.fromRGB(9, 10, 14),
+		TextColor3 = farmActive and Color3.new(1, 1, 1) or Color3.fromRGB(130, 138, 158),
+	}):Play()
+	TweenService:Create(navAutofarmStroke, info, {
+		Color = farmActive and activeAccent or Color3.fromRGB(48, 54, 72),
+		Transparency = farmActive and 0.15 or 1,
+	}):Play()
+
+	TweenService:Create(navSettings, info, {
+		BackgroundColor3 = setActive and Color3.fromRGB(22, 25, 34) or Color3.fromRGB(9, 10, 14),
+		TextColor3 = setActive and Color3.new(1, 1, 1) or Color3.fromRGB(130, 138, 158),
+	}):Play()
+	TweenService:Create(navSettingsStroke, info, {
+		Color = setActive and activeAccent or Color3.fromRGB(48, 54, 72),
+		Transparency = setActive and 0.15 or 1,
+	}):Play()
+end
+
+function applyTheme()
+	local col = customColor()
+	if not settingsData.RGBMode then
+		activeAccent = col
+		mainStroke.Color = col
+	end
+
+	navAutofarm.Text = T("autofarm")
+	navSettings.Text = T("settings")
+	langLbl.Text = T("language_row")
+	rgbRowLbl.Text = T("rgb_row")
+	keyLbl.Text = T("keybind_row")
+	colorLbl.Text = T("color_row")
+	saveNote.Text = T("save_notice")
+	loadSub.Text = T("loading")
+	keyHintLabel.Text = settingsData.Keybind
+	if not listeningForKey then keyBindBtn.Text = settingsData.Keybind end
+
+	loadFill.BackgroundColor3 = col
+	keyBindStroke.Color = activeAccent
+	farmSwitch.SetAccent(activeAccent)
+	langSwitch.SetAccent(activeAccent)
+	rgbSwitch.SetAccent(activeAccent)
+
+	for _, item in ipairs(presetDots) do
+		local selected = (not settingsData.RGBMode)
+			and item.rgb[1] == settingsData.R
+			and item.rgb[2] == settingsData.G
+			and item.rgb[3] == settingsData.B
+		item.stroke.Transparency = selected and 0 or 1
+	end
+
+	paintTabs()
+	refreshFarmUI()
+end
+
+local function switchPage(toFarm)
+	pageAutofarm.Visible = toFarm
+	pageSettings.Visible = not toFarm
+	paintTabs()
+end
+
+navAutofarm.MouseButton1Click:Connect(function() switchPage(true) end)
+navSettings.MouseButton1Click:Connect(function() switchPage(false) end)
+
+keyBindBtn.MouseButton1Click:Connect(function()
+	listeningForKey = true
+	keyBindBtn.Text = T("keybind_press")
+end)
+
+local guiVisible = true
+local function setGuiVisible(v)
+	guiVisible = v
+	main.Visible = v
+end
+
+hideBtn.MouseButton1Click:Connect(function() setGuiVisible(false) end)
+
+UserInputService.InputBegan:Connect(function(input, gp)
+	if listeningForKey then
+		if input.UserInputType == Enum.UserInputType.Keyboard then
+			settingsData.Keybind = input.KeyCode.Name
+			listeningForKey = false
+			saveSettings()
+			applyTheme()
+		end
+		return
+	end
+	if gp then return end
+	if input.KeyCode.Name == settingsData.Keybind then
+		setGuiVisible(not guiVisible)
+	end
+end)
+
+-- Subtelny RGB tylko na logo i głównej ramce
+task.spawn(function()
+	local h = 0
+	while gui.Parent do
+		h = (h + RunService.RenderStepped:Wait() * 0.14) % 1
+		local c1 = Color3.fromHSV(h, 0.72, 1)
+		local c2 = Color3.fromHSV((h + 0.16) % 1, 0.72, 1)
+		local seq = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, c1),
+			ColorSequenceKeypoint.new(1, c2),
+		})
+		brandGrad.Color = seq
+		loadGrad.Color = seq
+
+		if settingsData.RGBMode then
+			activeAccent = c1
+			mainStroke.Color = c1
+			keyBindStroke.Color = c1
+			farmSwitch.SetAccent(c1)
+			langSwitch.SetAccent(c1)
+			rgbSwitch.SetAccent(c1)
+			paintTabs()
+		end
+	end
+end)
+
+-- ===================== START =====================
+applyTheme()
+TweenService:Create(loadFill, TweenInfo.new(0.8, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+	Size = UDim2.new(1, 0, 1, 0),
+}):Play()
+task.wait(0.9)
+TweenService:Create(loadOverlay, TweenInfo.new(0.25), { BackgroundTransparency = 1 }):Play()
+task.wait(0.25)
+loadOverlay.Visible = false
+main.Visible = true
